@@ -1,54 +1,81 @@
 # AutoVision
 
-Lector automático de placas vehiculares y sistema de control de parqueaderos. Proyecto 4 del Taller de Python, ML y FastAPI del programa ADSO del SENA.
+AutoVision es una aplicación web para la lectura automática de placas vehiculares (ALPR) y el control operativo de un parqueadero. Permite capturar o cargar la imagen de un vehículo, extraer la matrícula, mostrar una lectura asistida para validación humana y registrar los movimientos de entrada y salida con trazabilidad de tiempos.
 
-[Aplicación web](https://auto-vision-gamma.vercel.app/) · [Swagger de la API](https://autovision-lite-test.onrender.com/docs) · [Salud de la API](https://autovision-lite-test.onrender.com/health) · [OpenAPI](https://autovision-lite-test.onrender.com/openapi.json)
+[Aplicación web](https://auto-vision-gamma.vercel.app/) · [API (Swagger)](https://autovision-lite-test.onrender.com/docs) · [Estado de la API](https://autovision-lite-test.onrender.com/health) · [Esquema OpenAPI](https://autovision-lite-test.onrender.com/openapi.json)
 
-## Funciones
+## Qué hace la aplicación
 
-- Vista de cámara en vivo, escaneo por captura manual y carga de imágenes JPEG, PNG y WebP.
-- Detección y recorte de la placa, OCR y revisión humana. Si no hay lectura automática, se muestra la imagen enviada para que el operador pueda escribir la matrícula.
-- Lectura de la leyenda inferior y estimación visual del servicio cuando hay evidencia suficiente.
-- Registro de ingresos y salidas, vehículos activos, tiempo de permanencia y reporte de uso acumulado.
-- Consulta contra el padrón del parqueadero. El operador ve el estado del registro y el administrador puede acceder al nombre y la relación registrados.
-- Acceso al portal oficial de SIMIT desde la interfaz. La consulta de comparendos se hace en ese portal.
+AutoVision cubre el flujo completo de operación de un parqueadero, desde la lectura de la placa hasta la consulta del uso del servicio:
 
-Escanear una placa solo prepara la lectura. El operador debe corregir o confirmar la matrícula y pulsar **Confirmar ingreso** para registrar la visita.
+- **Captura y lectura de placa.** La interfaz ofrece vista de cámara en vivo y carga manual de imágenes (JPEG, PNG o WebP). Al escanear, el backend detecta la placa, genera el recorte, ejecuta OCR sobre la matrícula y devuelve la lectura junto con su nivel de confianza.
+- **Validación humana antes de registrar.** El escaneo no crea ni cierra visitas: solo prepara la lectura. El operador revisa el recorte y el texto reconocido, puede corregir la matrícula y luego confirma la acción. Cuando la lectura automática no es concluyente, la aplicación permite ingresar la placa manualmente.
+- **Información complementaria de la lectura.** Además de la matrícula, el sistema intenta leer la leyenda inferior de la placa (por ejemplo, el municipio) y estima visualmente el tipo de servicio cuando la imagen ofrece evidencia suficiente. Estos campos se reportan con su estado de certeza y no sustituyen una verificación oficial.
+- **Control de ingresos y salidas.** Registra la entrada de un vehículo con hora del servidor, impide duplicar una visita activa para la misma placa y permite cerrar la visita al momento de la salida, calculando la duración final.
+- **Seguimiento operativo.** Muestra los vehículos que se encuentran actualmente dentro del parqueadero, su hora de ingreso y el tiempo de permanencia en segundos.
+- **Consulta de padrón interno.** Permite consultar una placa contra un registro interno del parqueadero para identificar si el vehículo está registrado, no registrado o inactivo. Los datos personales asociados al registro se exponen únicamente a usuarios con rol administrador.
+- **Reporte de uso acumulado.** Calcula el uso por placa dentro de un periodo, sumando la porción de las visitas cerradas que se solapan con el intervalo consultado e informando por separado la permanencia de una visita abierta.
+- **Acceso a consulta externa.** La interfaz incluye un acceso al portal oficial de SIMIT para consulta de comparendos; esta consulta se realiza en el portal externo y es independiente del registro de movimientos.
 
 ## Arquitectura
 
+La solución está separada en dos servicios:
+
+- **Frontend (Django):** entrega la interfaz web, las vistas operativas y los recursos estáticos.
+- **Backend (FastAPI):** expone la API, valida los datos, ejecuta la inferencia de visión por computadora y persiste la información del parqueadero.
+
 ```mermaid
 flowchart LR
-    Django["Django en Vercel"] -->|"HTML, CSS y JavaScript"| Browser["Navegador y cámara"]
-    Browser -->|"HTTPS, JSON o imagen"| API["FastAPI en Render"]
-    API --> Vision["YOLOv8 y OCR en CPU"]
-    API --> Database["SQLAlchemy · SQLite o PostgreSQL"]
+    UI["Frontend Django\nVercel"] -->|"HTML, CSS y JavaScript"| Browser["Navegador"]
+    Browser -->|"HTTPS (imagen / JSON)"| API["API FastAPI\nRender"]
+    API --> Vision["Detección de placa + OCR\n(CPU)")
+    API --> DB["Persistencia\nSQLite / PostgreSQL"]
 ```
 
-Django sirve las páginas y recursos estáticos. El navegador llama directamente a FastAPI, que valida las solicitudes con Pydantic, publica el contrato con OpenAPI y guarda el estado del parqueadero mediante SQLAlchemy.
+El navegador se comunica directamente con la API. FastAPI documenta el contrato con OpenAPI/Swagger, valida las solicitudes con Pydantic y administra el estado de visitas y padrón mediante SQLAlchemy.
 
 ## Perfiles de inferencia
 
-| Perfil | Detector a 640 px | OCR | Entorno |
+El backend puede ejecutar distintos perfiles de visión, seleccionados con la variable `AUTOVISION_MODEL_PROFILE`. Todos exponen el mismo contrato de API.
+
+| Perfil | Detector (640 px) | OCR | Uso recomendado |
 | --- | --- | --- | --- |
-| `ultralite` | YOLOv8n con ONNX Runtime | RapidOCR con PP-OCRv4 mobile | Demo en Render y equipos con pocos recursos |
-| `lite` | YOLOv8n con PyTorch | EasyOCR | Local en CPU |
-| `full` | YOLOv8m con PyTorch | PaddleOCR | Local en CPU con mayor capacidad |
+| `ultralite` | YOLOv8n + ONNX Runtime | RapidOCR (PP-OCRv4 mobile) | Despliegue liviano / demo |
+| `lite` | YOLOv8n + PyTorch | EasyOCR | Ejecución local en CPU |
+| `full` | YOLOv8m + PyTorch | PaddleOCR | Equipos locales con mayor capacidad |
 
-`AUTOVISION_MODEL_PROFILE` selecciona el perfil en el backend. El [README de visión](backend/app/vision/README.md) documenta los pesos, motores, parámetros y evaluaciones.
+La documentación técnica de modelos, pesos y evaluación se encuentra en [`backend/app/vision/README.md`](backend/app/vision/README.md).
 
-## Instalación local
+## API principal
 
-Usa Git y Python 3.12, la versión de GitHub Actions. La [evaluación de visión](backend/app/vision/evidence/evaluacion-ultralite.md) se hizo con Python 3.12.16. El script opcional `dev.sh` usa Bash, `ss`, `nohup` y `curl` en Linux.
+| Método | Ruta | Descripción | Acceso (con auth activa) |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Comprobación de estado del servicio | Público |
+| `POST` | `/api/v1/parking/scan-plate` | Analiza una imagen y devuelve la lectura de la placa | Operador |
+| `POST` | `/api/v1/parking/entry` | Registra el ingreso de una placa confirmada | Operador |
+| `GET` | `/api/v1/parking/active` | Lista vehículos con visita abierta | Operador |
+| `POST` | `/api/v1/parking/exit` | Cierra una visita por su identificador | Operador |
+| `POST` | `/api/v1/parking/registry/lookup` | Consulta una placa en el padrón interno | Operador (datos personales: administrador) |
+| `GET` | `/api/v1/parking/usage` | Reporta uso acumulado por placa y periodo | Administrador |
+
+El rol administrador puede ejecutar también las operaciones de operador. El detalle de esquemas, parámetros y respuestas de error está disponible en Swagger.
+
+## Ejecución local
+
+### Requisitos
+
+- Python 3.12
+- Git
+- (Opcional, Linux) Bash para usar `dev.sh`
+
+### 1. Clonar el repositorio
 
 ```bash
-git clone https://github.com/Yojemr/AutoVision.git
+git clone https://github.com/22CarlosNarvaez/AutoVision.git
 cd AutoVision
 ```
 
-### 1. Backend
-
-En una terminal, desde la raíz:
+### 2. Backend
 
 ```bash
 cd backend
@@ -58,7 +85,7 @@ python -m pip install -r requirements-ultralite.txt
 cp .env.example .env
 ```
 
-En `backend/.env`, configura el [detector publicado](https://github.com/Yojemr/AutoVision/releases/tag/ultralite-onnx-v1) con su huella:
+Configura en `backend/.env` el perfil y el detector (ejemplo para `ultralite`):
 
 ```dotenv
 AUTOVISION_MODEL_PROFILE=ultralite
@@ -67,19 +94,18 @@ AUTOVISION_WEIGHTS_ULTRALITE_URL=https://github.com/Yojemr/AutoVision/releases/d
 AUTOVISION_WEIGHTS_ULTRALITE_SHA256=e7edf1cdcf103610fd31bd17c8e7cee7db454ca64d3415580442f5d3c3dc4c11
 ```
 
-La aplicación verifica las huellas del detector y de los modelos de OCR. Para `lite` o `full`, utiliza un entorno aparte e instala `requirements.txt` con las [dependencias del perfil](backend/app/vision/README.md#selección-del-motor-de-ocr).
-
-Para probar solo el flujo de visitas sin descargar modelos, usa `AUTOVISION_LOAD_MODELS=false`. El escaneo automático requiere los modelos cargados.
+Inicia la API:
 
 ```bash
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-En PowerShell, sustituye la creación y activación del entorno por `python -m venv .venv` con Python 3.12 y `.\.venv\Scripts\Activate.ps1`. Copia el ejemplo con `Copy-Item .env.example .env`. También puedes usar `.\.venv\Scripts\python.exe` en lugar de activar el entorno.
+> En PowerShell: activa el entorno con `.\.venv\Scripts\Activate.ps1` y copia el archivo de entorno con `Copy-Item .env.example .env`.
+> Para probar el flujo sin cargar modelos, usa `AUTOVISION_LOAD_MODELS=false` (el escaneo automático quedará deshabilitado).
 
-### 2. Frontend
+### 3. Frontend
 
-En otra terminal, desde la raíz:
+En otra terminal, desde la raíz del proyecto:
 
 ```bash
 cd frontend
@@ -89,47 +115,29 @@ python -m pip install -r requirements.txt
 python manage.py runserver 127.0.0.1:8001
 ```
 
-Abre [AutoVision local](http://127.0.0.1:8001/) y [Swagger local](http://127.0.0.1:8000/docs). Django usa `http://127.0.0.1:8000` como valor local predeterminado de `AUTOVISION_API_URL`. Para cambiarlo, exporta la variable antes de arrancar. En PowerShell usa `$env:AUTOVISION_API_URL = "http://127.0.0.1:8000"`. Django lee el entorno del proceso. El archivo [`frontend/.env.example`](frontend/.env.example) lista valores de referencia.
+Aplicación local: [http://127.0.0.1:8001/](http://127.0.0.1:8001/) · API local: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-En Linux, una vez creados ambos entornos, puedes usar `./dev.sh start` desde la raíz. También están disponibles `status`, `logs`, `stop` y `restart`.
+Por defecto el frontend apunta a `http://127.0.0.1:8000`. Para cambiar la URL de la API, define `AUTOVISION_API_URL` antes de iniciar Django.
 
-### Variables principales
+En Linux, con ambos entornos creados, también puedes usar `./dev.sh start` (comandos disponibles: `start`, `stop`, `restart`, `status`, `logs`).
 
-| Variable | Servicio | Uso |
+## Configuración relevante
+
+| Variable | Servicio | Descripción |
 | --- | --- | --- |
-| `AUTOVISION_API_URL` | Django | URL base de FastAPI. |
-| `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` | Django | Secreto, depuración y dominios autorizados. |
-| `AUTOVISION_CORS_ORIGINS` | FastAPI | Orígenes del frontend, con esquema y separados por comas. |
-| `AUTOVISION_DATABASE_URL`, `AUTOVISION_SEED_DEMO` | FastAPI | Conexión de la base y carga opcional del padrón ficticio. |
-| `AUTOVISION_AUTH_ENABLED`, `AUTOVISION_OPERATOR_TOKEN`, `AUTOVISION_ADMIN_TOKEN` | FastAPI | Control de acceso y credenciales por rol. |
-| `AUTOVISION_MODEL_PROFILE`, `AUTOVISION_LOAD_MODELS`, `AUTOVISION_ALLOW_WEIGHTS_DOWNLOAD` | FastAPI | Selección y carga de los modelos. |
+| `AUTOVISION_API_URL` | Frontend | URL base del backend. |
+| `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` | Frontend | Configuración base de Django. |
+| `AUTOVISION_CORS_ORIGINS` | Backend | Orígenes permitidos para consumir la API desde el navegador. |
+| `AUTOVISION_DATABASE_URL` | Backend | Cadena de conexión de la base de datos. |
+| `AUTOVISION_SEED_DEMO` | Backend | Carga datos ficticios de demostración. |
+| `AUTOVISION_AUTH_ENABLED`, `AUTOVISION_OPERATOR_TOKEN`, `AUTOVISION_ADMIN_TOKEN` | Backend | Habilita autenticación por rol. |
+| `AUTOVISION_MODEL_PROFILE`, `AUTOVISION_LOAD_MODELS`, `AUTOVISION_ALLOW_WEIGHTS_DOWNLOAD` | Backend | Controlan el perfil y la carga de modelos de visión. |
 
-## API
+Los archivos de referencia son [`backend/.env.example`](backend/.env.example) y [`frontend/.env.example`](frontend/.env.example).
 
-| Método | Ruta | Permiso con autenticación activa |
-| --- | --- | --- |
-| GET | `/health` | Público |
-| POST | `/api/v1/parking/scan-plate` | Operador |
-| POST | `/api/v1/parking/entry` | Operador |
-| GET | `/api/v1/parking/active` | Operador |
-| POST | `/api/v1/parking/exit` | Operador |
-| POST | `/api/v1/parking/registry/lookup` | Operador, con datos personales reservados al administrador |
-| GET | `/api/v1/parking/usage` | Administrador |
+## Pruebas
 
-El administrador también puede ejecutar las operaciones del operador. En [Swagger](https://autovision-lite-test.onrender.com/docs), usa **Authorize** para ingresar el token del rol. El escaneo recibe un archivo en el campo multipart `file`. Los esquemas, errores y ejemplos se consultan en Swagger.
-
-## Despliegue
-
-| Servicio | Raíz | Configuración |
-| --- | --- | --- |
-| FastAPI en Render | `backend/` | Para la demo en CPU se instala `requirements-ultralite.txt` y se inicia con `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. La ruta de salud es `/health`. |
-| Django en Vercel | `frontend/` | La rama de producción es `main`. El [procedimiento de Vercel](frontend/DEPLOYMENT.md) detalla el preset, las variables y la prueba de cámara. |
-
-En Render, configura el perfil, la URL y la huella del detector y los orígenes CORS según [`backend/.env.example`](backend/.env.example). El [Blueprint](render.yaml) provisiona un servicio con el perfil `ultralite` y una base PostgreSQL. La demo enlazada arriba usa una instancia configurada por separado. PostgreSQL permite conservar el historial entre reinicios del servicio.
-
-## Pruebas y evaluación
-
-Desde la raíz, en el entorno del backend:
+Desde la raíz del proyecto, con el entorno del backend activo:
 
 ```bash
 python -m pip install pytest httpx ruff "Django>=5.2,<5.3"
@@ -137,30 +145,47 @@ python -m ruff check --isolated --no-cache backend frontend .github/ci
 python -m pytest -ra --import-mode=importlib .github/ci backend/tests frontend/tests
 ```
 
-GitHub Actions ejecuta las pruebas en Ubuntu y Windows. Para validar el flujo web con modelos cargados, captura una placa ficticia, revisa el recorte, confirma un ingreso y comprueba que aparece en **Movimientos**. Luego registra la salida.
+El repositorio incluye pruebas de API, persistencia, utilidades de visión y vistas del frontend, además de flujos de verificación en GitHub Actions.
 
-En seis recortes sintéticos de [la evaluación local](backend/app/vision/evidence/evaluacion-ultralite.md), el OCR de `ultralite` acertó 6/6 matrículas y promedió 162 ms por recorte. `lite` acertó 5/6 y promedió 1940 ms en la misma muestra. El pico local adicional del proceso para una imagen de 4000 × 4000 px fue de 321,37 MiB. Estas cifras corresponden al equipo y las muestras documentadas.
+## Despliegue
 
-## Seguridad y límites
+| Componente | Plataforma | Directorio raíz | Nota |
+| --- | --- | --- | --- |
+| Backend (FastAPI) | Render | `backend/` | Inicio: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Salud: `/health`. |
+| Frontend (Django) | Vercel | `frontend/` | Configuración detallada en [`frontend/DEPLOYMENT.md`](frontend/DEPLOYMENT.md). |
 
-- La cámara requiere permisos del navegador y HTTPS fuera de localhost. El análisis se realiza por captura.
-- Usa datos ficticios o autorizados en demostraciones. El padrón es interno y la estimación visual de servicio no sustituye un registro oficial.
-- En producción, activa la autenticación de la API, limita CORS al origen de Vercel y usa `DJANGO_DEBUG=false`. Con la autenticación desactivada, las solicitudes tienen permisos de administrador y se reservan para desarrollo local.
-- La interfaz de demostración conserva el token durante la sesión de la pestaña. Los secretos reales se configuran fuera del repositorio.
-- La capacidad y el umbral de alertas de ocupación se guardan por navegador. La matrícula, el municipio y el servicio pueden requerir revisión humana según la imagen.
+Para conservar el historial entre reinicios en producción se recomienda una base de datos persistente (por ejemplo, PostgreSQL). El archivo [`render.yaml`](render.yaml) incluye una referencia de aprovisionamiento.
+
+## Consideraciones de seguridad y alcance
+
+- La cámara requiere permisos del navegador y contexto seguro (HTTPS) fuera de `localhost`.
+- El escaneo es una ayuda operativa: el registro de movimientos se realiza solo tras confirmación del operador.
+- La estimación de servicio y la lectura de leyenda son orientativas y dependen de la calidad de la imagen.
+- El padrón incluido para demostración utiliza datos ficticios; no se deben cargar datos reales ni secretos en el repositorio.
+- En producción se recomienda habilitar autenticación, restringir CORS al origen del frontend y desactivar el modo debug de Django.
 
 ## Estructura del repositorio
 
-| Ruta | Contenido |
-| --- | --- |
-| `backend/app/main.py`, `backend/app/api/` | Arranque, rutas HTTP y esquemas. |
-| `backend/app/parking/`, `backend/app/vision/` | Persistencia y reglas del parqueadero, inferencia y evaluación. |
-| `backend/requirements*.txt`, `backend/.env.example`, `render.yaml` | Dependencias y configuración de ejemplo del backend. |
-| `frontend/manage.py`, `frontend/config/`, `frontend/parking/` | Aplicación Django, vistas y configuración WSGI. |
-| `frontend/templates/`, `frontend/static/`, `frontend/DEPLOYMENT.md` | Interfaz y despliegue web. |
-| `backend/tests/`, `frontend/tests/`, `.github/` | Pruebas y automatización de GitHub. |
+```text
+AutoVision/
+├── backend/
+│   ├── app/api/         # Rutas, esquemas y seguridad de la API
+│   ├── app/parking/     # Modelo de dominio, reglas y persistencia
+│   ├── app/vision/      # Detección, OCR, perfiles y evaluación
+│   └── tests/           # Pruebas del backend
+├── frontend/
+│   ├── config/          # Configuración Django/WSGI
+│   ├── parking/         # Vistas y rutas de la interfaz
+│   ├── templates/       # Plantillas HTML
+│   └── static/          # Recursos estáticos (JS/CSS/assets)
+├── .github/             # Workflows y utilidades de CI
+├── AGENTS.md            # Guía técnica del proyecto
+└── CONTRIBUTING.md      # Flujo de contribución
+```
 
-## Integrantes
+## Equipo
+
+Proyecto colaborativo desarrollado como parte del Taller de Python, ML y FastAPI (ADSO - SENA).
 
 | Integrante | GitHub |
 | --- | --- |
@@ -170,8 +195,9 @@ En seis recortes sintéticos de [la evaluación local](backend/app/vision/eviden
 | Kevin Alejandro Osorio Parra | [kevin28052018y-afk](https://github.com/kevin28052018y-afk) |
 | Joan Stiven Rios Valderrama | [joanstvn](https://github.com/joanstvn) |
 
-## Contribución y referencias
+## Documentación adicional
 
-- [Plan técnico y roles](AGENTS.md) y [flujo de contribución](CONTRIBUTING.md).
-- [Guía del Taller 4 en Notion](https://app.notion.com/p/Taller-4-Python-ML-Fastapi-3dc77e4d98fb804699e8eef1ea74c38e).
-- [Procedencia y licencias de los modelos](backend/app/vision/weights.py), [fuentes de las imágenes de evaluación](backend/app/vision/evidence/evaluacion-ultralite.md#fuentes-de-los-fotogramas) y [licencia de DM Sans](frontend/static/parking/fonts/OFL.txt). Cada recurso conserva sus condiciones. El repositorio carece de una licencia general.
+- [Guía técnica y criterios del proyecto](AGENTS.md)
+- [Flujo de contribución](CONTRIBUTING.md)
+- [Detalle de visión y modelos](backend/app/vision/README.md)
+- [Despliegue del frontend](frontend/DEPLOYMENT.md)
